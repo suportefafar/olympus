@@ -642,6 +642,39 @@ recover_stopped_services() {
   info "Recovery $event started ${services[*]}; verify their runtime health."
 }
 
+up_mmlab() {
+  local prepare_only="$1" proxy_id
+  local -a units=(olympus-mmlab-sync.service olympus-mmlab-sync.timer olympus-mmlab-scan.service olympus-mmlab-scan.timer)
+  ENVIRONMENT=prod
+  check_prerequisites
+  if [[ "$prepare_only" == true ]]; then
+    "$ROOT/mmlab/deploy" prepare
+    return
+  fi
+
+  compose_files
+  proxy_id="$("${COMPOSE[@]}" ps -q reverse-proxy)"
+  [[ -n "$proxy_id" ]] || fail "Start the Olympus reverse proxy before onboarding MMLab."
+  if [[ "$(docker inspect --format '{{if index .NetworkSettings.Networks "olympus-mmlab-edge"}}ready{{end}}' "$proxy_id")" != ready ]] ||
+      ! "${COMPOSE[@]}" exec -T reverse-proxy wget -q -O - http://127.0.0.1:2019/config/ | grep -F '"mmlab:8080"' >/dev/null; then
+    "$ROOT/mmlab/deploy" prepare
+    read_app reverse-proxy || fail "Missing reverse-proxy application."
+    prepare_git reverse-proxy "$APP_URL" "" "" false
+    prepare_app_env reverse-proxy
+    "${COMPOSE[@]}" run --rm --no-deps --entrypoint caddy reverse-proxy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+    "${COMPOSE[@]}" up -d --no-deps --no-build --force-recreate reverse-proxy
+  fi
+
+  "$ROOT/mmlab/deploy" sync
+  install -d -m 0755 /usr/local/libexec
+  ln -sfn -- "$ROOT/mmlab/deploy" /usr/local/libexec/olympus-mmlab
+  for unit in "${units[@]}"; do
+    install -m 0644 "$ROOT/mmlab/$unit" "/etc/systemd/system/$unit"
+  done
+  systemctl daemon-reload
+  systemctl enable --now olympus-mmlab-sync.timer olympus-mmlab-scan.timer
+}
+
 up_dev_infrastructure() {
   local service="$1" id
   ENVIRONMENT=dev; check_prerequisites
@@ -740,7 +773,8 @@ ports() {
 usage() { cat <<'EOF'
 Usage:
   olymctl dev up [app|reverse-proxy|postgres-db|mongo-db|mysql-db] [--no-pull] [--branch NAME] [--commit SHA]
-  olymctl prod [--remote] up [app|nextcloud] [--no-pull] [--branch NAME] [--commit SHA] [--prepare-only]
+  olymctl prod [--remote] up [app|nextcloud|mmlab] [--no-pull] [--branch NAME] [--commit SHA] [--prepare-only]
+  olymctl prod [--remote] mmlab-status
   olymctl prod [--remote] up --logging-only [--allow-current-images]
   olymctl prod [--remote] up --recover-stopped
   olymctl dev|prod [--remote] rollback app [--commit SHA]
@@ -774,6 +808,9 @@ main() {
       fi
       [[ "$prepare_only" == false || "$env" == prod ]] || fail "--prepare-only is supported only for production preparation."
       [[ -z "$branch$commit" || -n "$app" ]] || fail "--branch and --commit apply only to individual application up."
+      if [[ "$app" == mmlab ]]; then
+        [[ "$env" == prod && "$no_pull" == false && -z "$branch$commit" ]] || fail "MMLab deploys only the current production main."
+      fi
       if [[ "$app" == nextcloud ]]; then
         [[ "$env" == prod && "$remote" == true ]] || fail "Nextcloud deployment requires prod --remote."
         [[ "$no_pull" == false && -z "$branch$commit" && "$prepare_only" == false ]] || fail "Nextcloud deployment does not accept revision or preparation options."
@@ -801,9 +838,19 @@ main() {
           recover_stopped_services
         elif [[ "$logging_only" == true ]]; then
           apply_log_rotation "$allow_current_images"
+        elif [[ "$app" == mmlab ]]; then
+          up_mmlab "$prepare_only"
         else
           up "$env" "$app" "$no_pull" "$branch" "$commit" "$prepare_only"
         fi
+      fi;;
+    mmlab-status)
+      [[ "$env" == prod && "$#" == 0 ]] || fail "MMLab status is available in production."
+      if [[ "$remote" == true ]]; then
+        run_remote_prod mmlab-status
+      else
+        docker ps --filter label=com.docker.compose.project=olympus-mmlab
+        systemctl list-timers --all olympus-mmlab-sync.timer olympus-mmlab-scan.timer
       fi;;
     rollback)
       [[ $# -ge 1 ]] || fail "rollback needs an application"; app="$1"; shift

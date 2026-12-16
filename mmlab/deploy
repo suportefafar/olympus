@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)"
+STATE=/var/lib/olympus-mmlab
+REPOSITORY=https://github.com/suportefafar/mmlab.git
+DOMAIN=mmlab.farmacia.ufmg.br
+NETWORK=olympus-mmlab-edge
+TRIVY=ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+COMPOSE=(docker compose --project-name olympus-mmlab --file "$ROOT/compose.yaml")
+
+log() { printf '[MMLab] %s\n' "$*"; }
+die() { log "$*" >&2; exit 1; }
+
+platform_config() {
+    docker network inspect --format '{{.Driver}} {{.Internal}} {{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}' "$NETWORK"
+}
+
+scan() {
+    local image="$1" severity="$2"
+    install -d -m 0700 -o 65534 -g 65534 "$work/trivy-tmp" &&
+    docker save --output "$work/image.tar" "$image" &&
+    chmod 0444 "$work/image.tar" &&
+    docker run --rm --read-only \
+        --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
+        --memory 1g --cpus 1 --pids-limit 64 \
+        --mount "type=bind,source=$work/image.tar,target=/image.tar,readonly" \
+        --mount "type=bind,source=$work/trivy-tmp,target=/tmp" \
+        --mount "type=bind,source=$STATE/trivy,target=/cache" \
+        "$TRIVY" image --cache-dir /cache --input /image.tar --scanners vuln \
+        --no-progress --exit-code 1 --severity "$severity"
+}
+
+running_image() {
+    local container
+    container="$(MMLAB_IMAGE=olympus-mmlab:lookup "${COMPOSE[@]}" ps -q mmlab)" || return
+    [[ -z "$container" ]] || docker inspect --format '{{.Image}}' "$container"
+}
+
+verify_https() {
+    local expected="$1" hashes attempt
+    for attempt in 1 2 3; do
+        if curl --disable --noproxy '*' --resolve "$DOMAIN:443:127.0.0.1" \
+            --fail --silent --show-error --max-time 5 --output "$work/response" "https://$DOMAIN/"; then
+            hashes="$(sha256sum "$work/response")" || return
+            [[ "${hashes%% *}" != "$expected" ]] || return 0
+        fi
+        [[ "$attempt" == 3 ]] || sleep 1
+    done
+    return 1
+}
+
+activate() {
+    MMLAB_IMAGE="$1" "${COMPOSE[@]}" up -d --no-deps --wait --wait-timeout 35 mmlab &&
+        [[ "$(running_image)" == "$(docker image inspect --format '{{.Id}}' "$1")" ]] &&
+        verify_https "$2"
+}
+
+install -d -m 0700 "$STATE"
+exec 9>"$STATE/lock"
+flock -w 90 9
+work="$(mktemp -d "$STATE/work.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+install -d -m 0700 -o 65534 -g 65534 "$STATE/trivy"
+
+if [[ "${1:-}" == scan ]]; then
+    image="$(running_image)"
+    [[ -n "$image" ]] || die "No running MMLab image."
+    log "Scanning $image for HIGH and CRITICAL CVEs."
+    scan "$image" HIGH,CRITICAL
+    exit
+fi
+[[ "${1:-}" == sync || "${1:-}" == prepare ]] || die "Usage: $0 sync|scan|prepare"
+
+previous='' previous_hash='' retained=''
+if [[ -s "$STATE/healthy" ]]; then
+    read -r previous previous_hash < "$STATE/healthy"
+fi
+
+if [[ "${1:-}" == sync ]]; then
+    [[ "$(platform_config)" == "bridge true isolated" ]] || die "The MMLab network must be an internal bridge in isolated mode."
+    if [[ -n "$previous" && -e "$STATE/pending" ]]; then
+        log "Restoring the last healthy release after an interrupted activation."
+        activate "$previous" "$previous_hash" || die "Could not restore $previous."
+        rm -f -- "$STATE/pending"
+    fi
+fi
+
+cache="$STATE/repository.git"
+[[ -d "$cache" ]] || git init --bare --quiet "$cache"
+git -C "$cache" -c fetch.fsckObjects=true fetch --quiet --no-tags --depth=1 "$REPOSITORY" +refs/heads/main:refs/remotes/mmlab/main
+revision="$(git -C "$cache" rev-parse --verify refs/remotes/mmlab/main^{commit})"
+policy="$(cd "$ROOT" && sha256sum Dockerfile nginx.conf default.conf.in render-config.py compose.yaml | sha256sum)"
+candidate="olympus-mmlab:${revision}-${policy:0:16}"
+if [[ "${1:-}" == sync && "$candidate" == "$previous" ]] &&
+    [[ "$(running_image)" == "$(docker image inspect --format '{{.Id}}' "$previous")" ]] &&
+    verify_https "$previous_hash"; then
+    exit 0
+fi
+
+read -r mode kind object _ <<< "$(git -C "$cache" ls-tree "$revision" -- index.html)"
+[[ "${mode:-}" == 100644 && "${kind:-}" == blob ]] || die "The main branch needs a regular index.html."
+size="$(git -C "$cache" cat-file -s "$object")"
+(( size > 0 && size <= 2097152 )) || die "index.html must be between 1 byte and 2 MiB."
+git -C "$cache" cat-file blob "$object" > "$work/index.html"
+page_hash="$(sha256sum "$work/index.html")"
+mkdir "$work/context"
+cp "$work/index.html" "$ROOT/Dockerfile" "$ROOT/nginx.conf" "$work/context/"
+python3 "$ROOT/render-config.py" "$work/context/index.html" "$ROOT/default.conf.in" "$work/context/default.conf"
+if ! docker image inspect "$candidate" >/dev/null 2>&1; then
+    docker build --label "org.opencontainers.image.revision=$revision" \
+        --tag "$candidate" "$work/context"
+fi
+docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+    --cap-drop ALL --security-opt no-new-privileges "$candidate" -t
+log "Scanning $candidate. HIGH and CRITICAL CVEs block publication."
+if ! scan "$candidate" HIGH,CRITICAL; then
+    if [[ "$candidate" != "$previous" ]]; then
+        docker image rm "$candidate" >/dev/null || log "Could not clean up $candidate."
+    fi
+    die "Vulnerability check failed for $candidate."
+fi
+[[ "${1:-}" != prepare ]] || exit 0
+
+touch "$STATE/pending"
+if ! activate "$candidate" "${page_hash%% *}"; then
+    log "HTTPS or startup check failed for $candidate."
+    if [[ -n "$previous" ]]; then
+        activate "$previous" "$previous_hash" || die "Could not restore $previous."
+        log "Restored $previous."
+    else
+        MMLAB_IMAGE="$candidate" "${COMPOSE[@]}" stop mmlab
+    fi
+    rm -f -- "$STATE/pending"
+    exit 1
+fi
+
+if [[ "$previous" != "$candidate" && -n "$previous" ]]; then
+    if [[ -s "$STATE/rollback" ]]; then read -r retained < "$STATE/rollback"; fi
+    printf '%s\n' "$previous" > "$work/rollback"
+    mv -f -- "$work/rollback" "$STATE/rollback"
+fi
+printf '%s %s\n' "$candidate" "${page_hash%% *}" > "$work/healthy"
+mv -f -- "$work/healthy" "$STATE/healthy"
+rm -f -- "$STATE/pending"
+if [[ -n "$retained" && "$retained" != "$candidate" && "$retained" != "$previous" ]]; then
+    docker image rm "$retained" >/dev/null || log "Could not clean up $retained."
+fi
+log "Published $revision at https://$DOMAIN/."

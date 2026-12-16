@@ -203,3 +203,9 @@ Production mounts the custom CF7 CRUD plugin and the standalone `institutional-t
 The 2026-10-29.2 institutional security release runs recovery once at `wp_loaded`: the historical weak-password account receives an unrecorded random password (the user must use password recovery), previous WordPress sessions are invalidated, and the verified installed Wordfence plugin is activated. Completion flags are stored in the non-autoloaded `fafar_security_recovery_20261029` option. No recovery email is sent by this routine. `FAFAR_SECURITY_RELEASE` forces service recreation when the mounted security scripts change.
 
 Release 2026-10-29.3 also enables Wordfence's previously disabled WAF using its own configuration API once the installed rule set is available. The result is recorded in `fafar_security_firewall_20261029`; subsequent administrator policy changes are preserved.
+
+## MMLab
+
+A landing page usa um projeto Compose dedicado e oferece deploy automático do
+`index.html` da `main`, com análise de CVEs e verificação por HTTPS.
+Veja o [fluxo do MMLab](mmlab/README.md).

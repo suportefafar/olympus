@@ -1,0 +1,10 @@
+[Unit]
+Description=Scan the MMLab image daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -16,6 +16,9 @@ x-intranet-app: &intranet-app
   init: true
 
 services:
+  reverse-proxy:
+    networks: [edge, mmlab-edge]
+
   intranet:
     <<: *intranet-app
     profiles: !reset []
@@ -374,3 +377,12 @@ volumes:
   athenas-production-ollama-data:
   nodus-storage:
   mysql-data:
+
+networks:
+  mmlab-edge:
+    name: olympus-mmlab-edge
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated

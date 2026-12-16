@@ -1,0 +1,31 @@
+services:
+  mmlab:
+    image: ${MMLAB_IMAGE:?Choose a scanned MMLab release}
+    pull_policy: never
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    pids_limit: 32
+    mem_limit: 64m
+    cpus: 0.50
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [mmlab-edge]
+
+networks:
+  mmlab-edge:
+    external: true
+    name: olympus-mmlab-edge
