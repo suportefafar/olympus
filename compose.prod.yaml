@@ -271,10 +271,10 @@ services:
     networks: [backend]
 
   institutional-website:
-    image: olympus-wordpress-php8.3.36
+    image: olympus-wordpress-php8.3.38
     build:
       context: ./wordpress
-      dockerfile: Dockerfile.php8.3.36
+      dockerfile: Dockerfile.php8.3.38
     env_file: [../institutional-website/.env]
     command: ["/bin/sh", "-ec", "php /opt/fafar/prepare-security.php; exec docker-entrypoint.sh apache2-foreground"]
     restart: unless-stopped
@@ -308,10 +308,10 @@ services:
     networks: [backend, edge]
 
   intranet-website:
-    image: olympus-wordpress-php8.3.36
+    image: olympus-wordpress-php8.3.38
     build:
       context: ./wordpress
-      dockerfile: Dockerfile.php8.3.36
+      dockerfile: Dockerfile.php8.3.38
     command:
       - /bin/sh
       - -ec

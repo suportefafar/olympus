@@ -1,0 +1,20 @@
+# The WordPress image provides its Apache configuration, entrypoint and extensions.
+# Both upstream images use Debian trixie and the PHP 8.3 extension ABI.
+FROM php:8.3.38-apache@sha256:68a7541a07f31681246742fa828af0c0867fdede9db36101c3d944704642f865 AS patched-php
+RUN apt-get update && apt-get install -y --no-install-recommends libfreetype6-dev libjpeg62-turbo-dev libpng-dev libwebp-dev libavif-dev libicu-dev libzip-dev \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp --with-avif \
+    && docker-php-ext-install -j2 bcmath exif gd intl mysqli zip \
+    && rm -rf /var/lib/apt/lists/*
+FROM wordpress:php8.3-apache@sha256:e4447d68aa14a2965d76a28d8276d8485d7f45904271dcff77466e8713882a47
+
+COPY --from=patched-php /usr/local/bin/php /usr/local/bin/php
+COPY --from=patched-php /usr/lib/apache2/modules/libphp.so /usr/lib/apache2/modules/libphp.so
+COPY --from=patched-php /usr/local/lib/php/extensions/no-debug-non-zts-20230831/ /usr/local/lib/php/extensions/no-debug-non-zts-20230831/
+COPY disable-session-upload-progress.ini /usr/local/etc/php/conf.d/zz-disable-session-upload-progress.ini
+
+RUN php -r 'exit(PHP_VERSION_ID === 80338 ? 0 : 1);' \
+    && php -r 'exit(ini_get("session.upload_progress.enabled") === "0" ? 0 : 1);' \
+    && apache2ctl -t \
+    && php -r 'foreach (["bcmath", "exif", "gd", "imagick", "intl", "mysqli", "zip"] as $extension) { if (!extension_loaded($extension)) { fwrite(STDERR, "$extension missing\n"); exit(1); } }'
+
+RUN php -r 'foreach (explode(",", "bcmath,exif,gd,intl,mysqli") as $name) { $version = (new ReflectionExtension($name))->getVersion(); if ($version !== "8.3.38") { fwrite(STDERR, "$name: $version\n"); exit(1); } }'

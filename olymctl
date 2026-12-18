@@ -76,7 +76,7 @@ set -Eeuo pipefail
 expected_commit="$1"
 repo=/root/cloud-security-deploy
 live=/root/cloud/nextcloud-deploy
-image=fafar-nextcloud-php8.5.12:2026-10-21
+image=fafar-nextcloud-php8.5.14:2026-12-18
 [[ -d "$repo/.git" ]] || { echo '[ERROR] Security checkout path is not a Git repository.' >&2; exit 1; }
 [[ -z "$(git -C "$repo" status --porcelain)" ]] || { echo '[ERROR] Security checkout has local changes.' >&2; exit 1; }
 [[ "$(git -C "$repo" rev-parse security-update)" == "$expected_commit" ]] || { echo '[ERROR] Transferred Cloud commit does not match local review.' >&2; exit 1; }
@@ -84,17 +84,17 @@ git -C "$repo" merge-base --is-ancestor HEAD security-update || { echo '[ERROR] 
 git -C "$repo" switch --force-create main security-update
 [[ -f "$live/docker-compose.yml" && -f "$live/.env" ]] || { echo '[ERROR] Existing Nextcloud deployment is missing.' >&2; exit 1; }
 docker inspect nextcloud-app >/dev/null
-docker build --pull -t "$image" -f "$repo/nextcloud-deploy/Dockerfile.php8.5.12" "$repo/nextcloud-deploy"
-docker run --rm --entrypoint php "$image" -r 'exit(PHP_VERSION_ID === 80512 && ini_get("session.upload_progress.enabled") === "0" ? 0 : 1);'
+docker build --pull -t "$image" -f "$repo/nextcloud-deploy/Dockerfile.php8.5.14" "$repo/nextcloud-deploy"
+docker run --rm --entrypoint php "$image" -r 'exit(PHP_VERSION_ID === 80514 && ini_get("session.upload_progress.enabled") === "0" ? 0 : 1);'
 docker run --rm --entrypoint apache2ctl "$image" -t
 cd "$live"
 compose=(docker compose -p nextcloud-deploy --project-directory "$live" -f "$live/docker-compose.yml" -f "$repo/nextcloud-deploy/compose.php2shell.yaml")
 "${compose[@]}" config --quiet
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 app
-docker exec nextcloud-app php -r 'exit(PHP_VERSION_ID === 80512 && ini_get("session.upload_progress.enabled") === "0" ? 0 : 1);'
+docker exec nextcloud-app php -r 'exit(PHP_VERSION_ID === 80514 && ini_get("session.upload_progress.enabled") === "0" ? 0 : 1);'
 docker exec nextcloud-app apache2ctl -M 2>/dev/null | grep -q 'php_module'
 curl -fsS --max-time 10 http://127.0.0.1:8080/status.php >/dev/null
-echo '[INFO] Nextcloud app is healthy, runs PHP 8.5.12 and has session upload progress disabled.'
+echo '[INFO] Nextcloud app is healthy, runs PHP 8.5.14 and has session upload progress disabled.'
 readme=/root/README.md
 old_readme=/root/README.before-nextcloud.md
 managed_readme="$repo/README.md"
@@ -450,8 +450,8 @@ is_wordpress_service() {
 check_wordpress_php() {
   local target="$1"
   docker run --rm --entrypoint php "$target" -r '
-    if (PHP_MAJOR_VERSION !== 8 || PHP_MINOR_VERSION !== 3 || PHP_VERSION_ID < 80336) {
-      fwrite(STDERR, "PHP 8.3.36 or newer in the 8.3 series is required; found " . PHP_VERSION . "\n");
+    if (PHP_MAJOR_VERSION !== 8 || PHP_MINOR_VERSION !== 3 || PHP_VERSION_ID < 80338) {
+      fwrite(STDERR, "PHP 8.3.38 or newer in the 8.3 series is required; found " . PHP_VERSION . "\n");
       exit(1);
     }
     if (ini_get("session.upload_progress.enabled") !== "0") {
@@ -462,9 +462,9 @@ check_wordpress_php() {
 }
 prepare_wordpress_image() {
   info "Building and checking WordPress with patched PHP 8.3 before deployment."
-  docker build --pull -t olympus-wordpress-php8.3.36 -f "$ROOT/wordpress/Dockerfile.php8.3.36" "$ROOT/wordpress" || fail "Could not build the patched WordPress image."
-  check_wordpress_php olympus-wordpress-php8.3.36
-  docker run --rm --entrypoint apache2ctl olympus-wordpress-php8.3.36 -t || fail "The patched WordPress Apache configuration is invalid."
+  docker build --pull -t olympus-wordpress-php8.3.38 -f "$ROOT/wordpress/Dockerfile.php8.3.38" "$ROOT/wordpress" || fail "Could not build the patched WordPress image."
+  check_wordpress_php olympus-wordpress-php8.3.38
+  docker run --rm --entrypoint apache2ctl olympus-wordpress-php8.3.38 -t || fail "The patched WordPress Apache configuration is invalid."
 }
 prepare_git() {
   local app="$1" url="$2" dir branch="$3" commit="$4" no_pull="$5" old="" target=""
@@ -576,7 +576,7 @@ up() {
           local -a wordpress_services=(institutional-website intranet-website)
         fi
         for service in "${wordpress_services[@]}"; do
-          if ! "${COMPOSE[@]}" exec -T "$service" php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 3 && PHP_VERSION_ID >= 80336 && ini_get("session.upload_progress.enabled") === "0" ? 0 : 1);'; then
+          if ! "${COMPOSE[@]}" exec -T "$service" php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 3 && PHP_VERSION_ID >= 80338 && ini_get("session.upload_progress.enabled") === "0" ? 0 : 1);'; then
             info "The deployed $service container did not report patched PHP with session upload progress disabled."
             status=failed; failed=1
           fi

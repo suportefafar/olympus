@@ -110,7 +110,7 @@ revisions together through `olymctl prod --remote up escuta`.
 
 The verified app repositories are checked out beside Olympus. Rails serves `intranet.farmacia.local` and `intranet-stage.farmacia.local` in development, and the matching `.ufmg.br` hosts in production. WordPress serves the legacy `intranet-legacy.farmacia.local` and `intranet-legacy.farmacia.ufmg.br` hosts. The app manifest supports an optional environment scope for applications that are not deployed everywhere. No deployable institutional repository origin was found in the supplied inventory. The institutional and Intranet WordPress sites are provided by the Compose overlays using operator-supplied content paths and database credentials.
 
-To refresh either production WordPress container, use `olymctl prod --remote up institutional-website` or `olymctl prod --remote up intranet-website` after committing and pushing the Olympus change. The production image combines the official WordPress Apache image with the PHP 8.3.36 CLI, Apache module and OPcache from the official patched PHP image. Both bases are pinned by digest. PHP 8.3.36 fixes CVE-2026-109618 and CVE-2026-109619. The image also disables session upload progress in PHP configuration before request parsing as the upstream mitigation for CVE-2026-115560 until a fixed PHP release is available. The command builds and validates the image before recreating the service, then checks the running container's PHP version and upload progress setting. WordPress files remain on their configured bind mounts; these services have no separate Git checkout.
+To refresh either production WordPress container, use `olymctl prod --remote up institutional-website` or `olymctl prod --remote up intranet-website` after committing and pushing the Olympus change. The production image combines the official WordPress Apache image with the PHP 8.3.38 CLI, Apache module, OPcache and rebuilt bundled extensions from the official patched PHP image. Both bases are pinned by digest. It keeps session upload progress disabled in PHP configuration before request parsing as a precaution. The command builds and validates the image before recreating the service, then checks the running container's PHP version and upload progress setting. WordPress files remain on their configured bind mounts; these services have no separate Git checkout.
 
 Every runnable app has a root `.env.example`, a local ignored `.env`, and build-context exclusions for env files and private key material. Replace `__REQUIRED__` entries with operator-provided values. Commit the reviewed templates and ignore rules in each application before a normal pull-enabled `up`; use `--no-pull` to run the local configuration while it remains uncommitted. Do not use the legacy WordPress database volume with the new stack until its backup and migration are planned.
 
@@ -119,7 +119,7 @@ Every runnable app has a root `.env.example`, a local ignored `.env`, and build-
 The separate Nextcloud host is updated with `./olymctl prod --remote up nextcloud`.
 Its versioned [server layout and operations guide](../cloud/README.md) is the
 source for paths, persistent volumes, local-only configuration and checks.
-This command uses the pushed `cloud` repository to build a PHP 8.5.12 image,
+This command uses the pushed `cloud` repository to build a PHP 8.5.14 image,
 then applies its versioned Compose overlay to the existing Nextcloud stack.
 It transfers the reviewed commit to a separate Git checkout over SSH because
 the Nextcloud host has no GitHub credentials.
